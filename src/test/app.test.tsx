@@ -5,16 +5,20 @@ import App from '../App'
 import {
   deletePattern,
   deleteSession,
+  deleteShortRowSession,
   listPatterns,
   listSessions,
+  listShortRowSessions,
   writeMeta,
 } from '../domain/persistence'
 
 async function clearDb() {
   for (const p of await listPatterns()) await deletePattern(p.id)
   for (const s of await listSessions()) await deleteSession(s.id)
+  for (const s of await listShortRowSessions()) await deleteShortRowSession(s.id)
   await writeMeta('last-pattern-id', null)
   await writeMeta('active-session-id', null)
+  await writeMeta('active-sr-session-id', null)
 }
 
 async function bootApp() {

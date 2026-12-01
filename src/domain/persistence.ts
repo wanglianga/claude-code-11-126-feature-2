@@ -1,10 +1,20 @@
-import type { KnitSession, Pattern, PatternNode, PatternRow, SessionStatus, StitchKind } from './types'
+import type {
+  KnitSession,
+  Pattern,
+  PatternNode,
+  PatternRow,
+  SessionStatus,
+  ShortRowKnitSession,
+  ShortRowSegment,
+  StitchKind,
+} from './types'
 import { genId, nowIso } from './util'
 
 const DB_NAME = 'lace-workbench'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const PATTERN_STORE = 'patterns'
 const SESSION_STORE = 'sessions'
+const SHORTROW_SESSION_STORE = 'shortrow-sessions'
 const META_STORE = 'meta'
 
 interface MetaRecord {
@@ -38,6 +48,11 @@ export function openDatabase(): Promise<IDBDatabase | null> {
         const store = db.createObjectStore(SESSION_STORE, { keyPath: 'id' })
         store.createIndex('patternId', 'patternId', { unique: false })
       }
+      if (!db.objectStoreNames.contains(SHORTROW_SESSION_STORE)) {
+        const store = db.createObjectStore(SHORTROW_SESSION_STORE, { keyPath: 'id' })
+        store.createIndex('patternId', 'patternId', { unique: false })
+        store.createIndex('segmentId', 'segmentId', { unique: false })
+      }
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE, { keyPath: 'key' })
       }
@@ -67,6 +82,7 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
 // ---- localStorage fallback (used only when IndexedDB is unavailable) ----
 const LS_PATTERNS = 'lace-workbench:patterns'
 const LS_SESSIONS = 'lace-workbench:sessions'
+const LS_SHORTROW_SESSIONS = 'lace-workbench:shortrow-sessions'
 
 function lsRead<T>(key: string): T[] {
   try {
@@ -157,6 +173,45 @@ export async function deleteSession(id: string): Promise<void> {
   await transactionDone(tx)
 }
 
+// ---- Short-row following sessions ----
+
+export async function listShortRowSessions(): Promise<ShortRowKnitSession[]> {
+  const db = await openDatabase()
+  if (!db) return lsRead<ShortRowKnitSession>(LS_SHORTROW_SESSIONS)
+  const tx = db.transaction(SHORTROW_SESSION_STORE, 'readonly')
+  const all = await requestToPromise(
+    tx.objectStore(SHORTROW_SESSION_STORE).getAll() as IDBRequest<ShortRowKnitSession[]>,
+  )
+  return all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+}
+
+export async function saveShortRowSession(session: ShortRowKnitSession): Promise<void> {
+  const record: ShortRowKnitSession = { ...session, updatedAt: session.updatedAt || nowIso() }
+  const db = await openDatabase()
+  if (!db) {
+    const items = lsRead<ShortRowKnitSession>(LS_SHORTROW_SESSIONS).filter((s) => s.id !== record.id)
+    lsWrite(LS_SHORTROW_SESSIONS, [record, ...items])
+    return
+  }
+  const tx = db.transaction(SHORTROW_SESSION_STORE, 'readwrite')
+  tx.objectStore(SHORTROW_SESSION_STORE).put(record)
+  await transactionDone(tx)
+}
+
+export async function deleteShortRowSession(id: string): Promise<void> {
+  const db = await openDatabase()
+  if (!db) {
+    lsWrite(
+      LS_SHORTROW_SESSIONS,
+      lsRead<ShortRowKnitSession>(LS_SHORTROW_SESSIONS).filter((s) => s.id !== id),
+    )
+    return
+  }
+  const tx = db.transaction(SHORTROW_SESSION_STORE, 'readwrite')
+  tx.objectStore(SHORTROW_SESSION_STORE).delete(id)
+  await transactionDone(tx)
+}
+
 export async function readMeta<T>(key: string): Promise<T | null> {
   const db = await openDatabase()
   if (!db) {
@@ -201,12 +256,18 @@ export interface PatternFile {
   app: string
   patterns: Pattern[]
   sessions: KnitSession[]
+  shortRowSessions: ShortRowKnitSession[]
 }
 
 const VALID_KINDS: StitchKind[] = ['K', 'P', 'YO', 'D']
 const VALID_STATUS: SessionStatus[] = ['active', 'finished', 'archived']
+const VALID_SR_STATUS: ShortRowKnitSession['status'][] = ['active', 'finished', 'archived']
 
-export function buildPatternFile(patterns: Pattern[], sessions: KnitSession[]): PatternFile {
+export function buildPatternFile(
+  patterns: Pattern[],
+  sessions: KnitSession[],
+  shortRowSessions: ShortRowKnitSession[] = [],
+): PatternFile {
   return {
     format: PATTERN_FILE_FORMAT,
     version: PATTERN_FILE_VERSION,
@@ -214,6 +275,7 @@ export function buildPatternFile(patterns: Pattern[], sessions: KnitSession[]): 
     app: 'lace-workbench',
     patterns,
     sessions,
+    shortRowSessions,
   }
 }
 
@@ -271,6 +333,62 @@ function validateNode(raw: unknown, path: string, depth: number, errors: string[
   return null
 }
 
+function validateShortRowSegment(raw: unknown, path: string, errors: string[]): ShortRowSegment | null {
+  if (!raw || typeof raw !== 'object') {
+    errors.push(`${path}: 不是有效的局部行段`)
+    return null
+  }
+  const s = raw as Record<string, unknown>
+  const needleCount = Number(s.needleCount)
+  if (!Number.isInteger(needleCount) || needleCount < 1 || needleCount > 999) {
+    errors.push(`${path}: 针床针数无效`)
+    return null
+  }
+  const endBoundary = Number(s.endBoundary)
+  if (!Number.isInteger(endBoundary) || endBoundary < 1 || endBoundary > needleCount) {
+    errors.push(`${path}: 结束边界超出针床`)
+    return null
+  }
+  if (!Array.isArray(s.pivots)) {
+    errors.push(`${path}: 局部行段缺少转向序列`)
+    return null
+  }
+  const pivots: ShortRowSegment['pivots'] = []
+  s.pivots.forEach((rawPivot, i) => {
+    if (!rawPivot || typeof rawPivot !== 'object') {
+      errors.push(`${path}.pivots[${i}]: 不是有效转向`)
+      return
+    }
+    const p = rawPivot as Record<string, unknown>
+    const nextStitch = p.nextStitch === 'K' || p.nextStitch === 'P' ? p.nextStitch : 'K'
+    if (p.type === 'edge') {
+      pivots.push({ id: typeof p.id === 'string' ? p.id : genId('pivot'), type: 'edge', nextStitch })
+      return
+    }
+    const wrapNeedle = Number(p.wrapNeedle)
+    if (!Number.isInteger(wrapNeedle) || wrapNeedle < 1 || wrapNeedle > needleCount) {
+      errors.push(`${path}.pivots[${i}]: 包针位置超出针床`)
+      return
+    }
+    pivots.push({
+      id: typeof p.id === 'string' ? p.id : genId('pivot'),
+      type: 'wrap',
+      wrapNeedle,
+      nextStitch,
+    })
+  })
+  return {
+    id: typeof s.id === 'string' ? s.id : genId('seg'),
+    name: typeof s.name === 'string' && s.name.trim() ? s.name : '导入的局部行段',
+    needleCount,
+    startDirection: s.startDirection === -1 ? -1 : 1,
+    endBoundary,
+    startStitch: s.startStitch === 'P' ? 'P' : 'K',
+    pivots,
+    note: typeof s.note === 'string' ? s.note : undefined,
+  }
+}
+
 function validatePattern(raw: unknown, path: string, errors: string[]): Pattern | null {
   if (!raw || typeof raw !== 'object') {
     errors.push(`${path}: 不是有效的花样`)
@@ -312,12 +430,20 @@ function validatePattern(raw: unknown, path: string, errors: string[]): Pattern 
     })
   })
   if (rows.length === 0) return null
+  const shortRows: ShortRowSegment[] = []
+  if (Array.isArray(p.shortRows)) {
+    p.shortRows.forEach((rawSeg, i) => {
+      const validated = validateShortRowSegment(rawSeg, `${path}.shortRows[${i}]`, errors)
+      if (validated) shortRows.push(validated)
+    })
+  }
   return {
     id: typeof p.id === 'string' ? p.id : genId('pat'),
     name: typeof p.name === 'string' && p.name.trim() ? p.name : '导入的花样',
     revision: Number.isInteger(p.revision) ? (p.revision as number) : 1,
     castOn,
     rows,
+    shortRows,
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : nowIso(),
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : nowIso(),
   }
@@ -359,6 +485,32 @@ function validateSession(raw: unknown, path: string, errors: string[]): KnitSess
   }
 }
 
+function validateShortRowSession(raw: unknown, path: string, errors: string[]): ShortRowKnitSession | null {
+  if (!raw || typeof raw !== 'object') {
+    errors.push(`${path}: 不是有效的局部行跟织记录`)
+    return null
+  }
+  const s = raw as Record<string, unknown>
+  const frozen = validateShortRowSegment(s.frozenSegment, `${path}.frozenSegment`, errors)
+  if (!frozen) return null
+  const status = VALID_SR_STATUS.includes(s.status as ShortRowKnitSession['status'])
+    ? (s.status as ShortRowKnitSession['status'])
+    : 'active'
+  const stepIndex = Number.isInteger(s.stepIndex) ? Math.max(0, s.stepIndex as number) : 0
+  return {
+    id: typeof s.id === 'string' ? s.id : genId('sres'),
+    segmentId: typeof s.segmentId === 'string' ? s.segmentId : frozen.id,
+    patternId: typeof s.patternId === 'string' ? s.patternId : '',
+    frozenSegment: frozen,
+    frozenRevision: Number.isInteger(s.frozenRevision) ? (s.frozenRevision as number) : 1,
+    stepIndex,
+    status,
+    events: Array.isArray(s.events) ? (s.events as ShortRowKnitSession['events']) : [],
+    startedAt: typeof s.startedAt === 'string' ? s.startedAt : nowIso(),
+    updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : nowIso(),
+  }
+}
+
 export function parsePatternFile(text: string): ValidationResult<PatternFile> {
   const errors: string[] = []
   let raw: unknown
@@ -380,7 +532,7 @@ export function parsePatternFile(text: string): ValidationResult<PatternFile> {
       if (v) patterns.push(v)
     })
     if (patterns.length === 0) return { value: null, errors }
-    return { value: buildPatternFile(patterns, []), errors }
+    return { value: buildPatternFile(patterns, [], []), errors }
   }
 
   if (obj.format === PATTERN_FILE_FORMAT || Array.isArray(obj.patterns)) {
@@ -398,17 +550,24 @@ export function parsePatternFile(text: string): ValidationResult<PatternFile> {
         if (v) sessions.push(v)
       })
     }
-    if (patterns.length === 0 && sessions.length === 0) {
+    const shortRowSessions: ShortRowKnitSession[] = []
+    if (Array.isArray(obj.shortRowSessions)) {
+      obj.shortRowSessions.forEach((s, i) => {
+        const v = validateShortRowSession(s, `shortRowSessions[${i}]`, errors)
+        if (v) shortRowSessions.push(v)
+      })
+    }
+    if (patterns.length === 0 && sessions.length === 0 && shortRowSessions.length === 0) {
       return { value: null, errors: errors.length ? errors : ['文件里没有花样或跟织记录'] }
     }
-    return { value: buildPatternFile(patterns, sessions), errors }
+    return { value: buildPatternFile(patterns, sessions, shortRowSessions), errors }
   }
 
   // Bare pattern
   if (Array.isArray(obj.rows)) {
     const v = validatePattern(obj, 'pattern', errors)
     if (!v) return { value: null, errors }
-    return { value: buildPatternFile([v], []), errors }
+    return { value: buildPatternFile([v], [], []), errors }
   }
 
   return { value: null, errors: ['无法识别的文件格式（需要 .lace.json 花样文件）'] }
@@ -417,6 +576,7 @@ export function parsePatternFile(text: string): ValidationResult<PatternFile> {
 export interface ImportResult {
   patterns: Pattern[]
   sessions: KnitSession[]
+  shortRowSessions: ShortRowKnitSession[]
   errors: string[]
   remapped: Array<{ patternId: string; newId: string; name: string }>
 }
@@ -448,7 +608,12 @@ export function importPatternFile(file: PatternFile, options: { keepIds?: boolea
       frozenPattern: frozen,
     }
   })
-  return { patterns, sessions, errors, remapped }
+  const shortRowSessions = file.shortRowSessions.map((s) => ({
+    ...s,
+    id: options.keepIds ? s.id : genId('sres'),
+    patternId: idMap.get(s.patternId) ?? s.patternId,
+  }))
+  return { patterns, sessions, shortRowSessions, errors, remapped }
 }
 
 export function downloadPatternFile(file: PatternFile, filename?: string): void {

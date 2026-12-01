@@ -1395,3 +1395,53 @@ h4 {
     font-size: 12px;
   }
 }
+
+/* ---------------- Short-row (German short rows) ---------------- */
+.sr-segment-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sr-step-list {
+  max-height: 460px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sr-step-row {
+  display: grid;
+  grid-template-columns: 42px 86px 1fr 24px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+  background: #fffefb;
+  border: 1px solid transparent;
+}
+
+.sr-step-row.is-done {
+  opacity: 0.62;
+  background: rgba(79, 122, 74, 0.08);
+}
+
+.sr-step-row.is-current {
+  border-color: var(--accent);
+  background: rgba(176, 85, 63, 0.1);
+  font-weight: 700;
+}
+
+.sr-step-row .flat-idx {
+  color: var(--ink-faint);
+}
+
+.sr-step-row .flat-kind {
+  color: var(--ink);
+}

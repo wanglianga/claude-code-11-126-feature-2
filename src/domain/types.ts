@@ -1,5 +1,7 @@
 /** Core domain types for the lace pattern workbench. */
 
+import type { ShortRowSegment, ShortRowStepKind } from './shortrow'
+
 export type StitchKind = 'K' | 'P' | 'YO' | 'D'
 export type RowFace = 'RS' | 'WS'
 export type DisplaySymbol = 'knit' | 'purl' | 'yo' | 'dec'
@@ -32,6 +34,8 @@ export interface Pattern {
   revision: number
   castOn: number
   rows: PatternRow[]
+  /** Independent short-row (German short row) segments attached to this pattern. */
+  shortRows: ShortRowSegment[]
   createdAt: string
   updatedAt: string
 }
@@ -215,3 +219,47 @@ export interface SessionView {
   finished: boolean
   progressPct: number
 }
+
+// ---------------------------------------------------------------------------
+// Short-row following sessions
+// ---------------------------------------------------------------------------
+
+export type ShortRowSessionStatus = 'active' | 'finished' | 'archived'
+
+export type ShortRowEventType =
+  | 'start'
+  | 'K'
+  | 'P'
+  | 'turn'
+  | 'lift'
+  | 'edge'
+  | 'undo'
+  | 'finish'
+  | 'reopen'
+  | 'archive'
+
+export interface ShortRowEvent {
+  id: string
+  at: string
+  type: ShortRowEventType
+  stepIndex: number
+  needle: number | null
+  message: string
+}
+
+export interface ShortRowKnitSession {
+  id: string
+  segmentId: string
+  patternId: string
+  /** Frozen snapshot of the segment definition; later author edits never mutate it. */
+  frozenSegment: ShortRowSegment
+  frozenRevision: number
+  /** Next planned step index; reconstruct the live bed by replaying this prefix. */
+  stepIndex: number
+  status: ShortRowSessionStatus
+  events: ShortRowEvent[]
+  startedAt: string
+  updatedAt: string
+}
+
+export type { ShortRowSegment, ShortRowStepKind }

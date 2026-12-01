@@ -1,28 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { KnitSession, Pattern, PatternAnalysis } from './domain/types'
+import type { KnitSession, Pattern, PatternAnalysis, ShortRowKnitSession, ShortRowSegment } from './domain/types'
 import { analyzePattern } from './domain/pattern'
 import { EXAMPLE_BUILDERS, type ExampleKey } from './domain/examples'
 import { clonePattern, sessionView, startSession, SessionError } from './domain/session'
 import {
   deletePattern,
   deleteSession,
+  deleteShortRowSession,
   listPatterns,
   listSessions,
+  listShortRowSessions,
   readMeta,
   savePattern,
   saveSession,
+  saveShortRowSession,
   writeMeta,
   buildPatternFile,
   downloadPatternFile,
 } from './domain/persistence'
 import { fingerprintPattern } from './domain/pattern'
+import {
+  startShortRowSession,
+  ShortRowSessionError,
+} from './domain/shortrowSession'
 import { PatternEditor } from './components/PatternEditor'
 import { ChartPreview } from './components/ChartPreview'
 import { Workbench } from './components/Workbench'
 import { Library } from './components/Library'
+import { ShortRowEditor } from './components/shortrow/ShortRowEditor'
+import { ShortRowRunner } from './components/shortrow/ShortRowRunner'
 import { StitchGlyph } from './components/StitchGlyph'
 
-type Tab = 'edit' | 'preview' | 'knit' | 'library'
+type Tab = 'edit' | 'preview' | 'knit' | 'shortrow' | 'library'
 
 interface ToastState {
   message: string
@@ -32,15 +41,18 @@ interface ToastState {
 
 const LAST_PATTERN_KEY = 'last-pattern-id'
 const ACTIVE_SESSION_KEY = 'active-session-id'
+const ACTIVE_SR_SESSION_KEY = 'active-sr-session-id'
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('edit')
   const [patterns, setPatterns] = useState<Pattern[]>([])
   const [sessions, setSessions] = useState<KnitSession[]>([])
+  const [shortRowSessions, setShortRowSessions] = useState<ShortRowKnitSession[]>([])
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Pattern | null>(null)
   const [dirty, setDirty] = useState(false)
   const [session, setSession] = useState<KnitSession | null>(null)
+  const [srSession, setSrSession] = useState<ShortRowKnitSession | null>(null)
   const [previewRow, setPreviewRow] = useState(0)
   const [toast, setToast] = useState<ToastState | null>(null)
   const [booted, setBooted] = useState(false)
@@ -61,12 +73,14 @@ export default function App() {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [ps, ss] = await Promise.all([listPatterns(), listSessions()])
+      const [ps, ss, srSs] = await Promise.all([listPatterns(), listSessions(), listShortRowSessions()])
       if (cancelled) return
       setPatterns(ps)
       setSessions(ss)
+      setShortRowSessions(srSs)
       const lastId = await readMeta<string>(LAST_PATTERN_KEY)
       const activeId = await readMeta<string>(ACTIVE_SESSION_KEY)
+      const activeSrId = await readMeta<string>(ACTIVE_SR_SESSION_KEY)
       let pattern = ps.find((p) => p.id === lastId) ?? ps[0] ?? null
       if (!pattern) {
         pattern = EXAMPLE_BUILDERS.six()
@@ -81,6 +95,11 @@ export default function App() {
       if (activeSession) {
         setSession(activeSession)
         if (activeSession.status === 'active') setTab('knit')
+      }
+      const activeSr = srSs.find((s) => s.id === activeSrId && s.status !== 'archived')
+      if (activeSr) {
+        setSrSession(activeSr)
+        if (activeSr.status === 'active') setTab('shortrow')
       }
       setBooted(true)
     })()
@@ -106,6 +125,21 @@ export default function App() {
       if (saveTimer.current) clearTimeout(saveTimer.current)
     }
   }, [session])
+
+  // ---- autosave active short-row session ----
+  useEffect(() => {
+    if (!srSession) return
+    const id = srSession.id
+    const timer = setTimeout(() => {
+      void saveShortRowSession(srSession)
+      void writeMeta(ACTIVE_SR_SESSION_KEY, id)
+      setShortRowSessions((prev) => {
+        const others = prev.filter((s) => s.id !== srSession.id)
+        return [srSession, ...others]
+      })
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [srSession])
 
   const persistDraft = useCallback(
     async (pattern: Pattern, options: { quiet?: boolean } = {}) => {
@@ -143,6 +177,7 @@ export default function App() {
       setDraft(clonePattern(found))
       setDirty(false)
       setPreviewRow(0)
+      setSrSession(null)
       void writeMeta(LAST_PATTERN_KEY, found.id)
       setTab('edit')
     },
@@ -158,6 +193,7 @@ export default function App() {
       setDraft(clonePattern(pattern))
       setDirty(false)
       setPreviewRow(0)
+      setSrSession(null)
       await writeMeta(LAST_PATTERN_KEY, pattern.id)
       setTab('edit')
       notify(`已新建「${pattern.name}」`)
@@ -170,9 +206,13 @@ export default function App() {
       await deletePattern(id)
       const related = sessions.filter((s) => s.patternId === id)
       await Promise.all(related.map((s) => deleteSession(s.id)))
+      const relatedSr = shortRowSessions.filter((s) => s.patternId === id)
+      await Promise.all(relatedSr.map((s) => deleteShortRowSession(s.id)))
       setPatterns((prev) => prev.filter((p) => p.id !== id))
       setSessions((prev) => prev.filter((s) => s.patternId !== id))
+      setShortRowSessions((prev) => prev.filter((s) => s.patternId !== id))
       if (session?.patternId === id) setSession(null)
+      if (srSession?.patternId === id) setSrSession(null)
       if (currentId === id) {
         const remaining = patterns.filter((p) => p.id !== id)
         if (remaining[0]) openPattern(remaining[0].id)
@@ -180,7 +220,7 @@ export default function App() {
       }
       notify('已删除花样')
     },
-    [currentId, notify, openPattern, patterns, session, sessions],
+    [currentId, notify, openPattern, patterns, session, sessions, shortRowSessions, srSession],
   )
 
   const beginKnitting = useCallback(async () => {
@@ -214,12 +254,50 @@ export default function App() {
     setSession(next)
   }, [])
 
+  const beginShortRow = useCallback(
+    async (segment: ShortRowSegment) => {
+      if (!draft) return
+      if (dirty) await persistDraft(draft, { quiet: true })
+      try {
+        const newSession = startShortRowSession(segment, draft.id, draft.revision)
+        setSrSession(newSession)
+        await saveShortRowSession(newSession)
+        await writeMeta(ACTIVE_SR_SESSION_KEY, newSession.id)
+        setShortRowSessions((prev) => [newSession, ...prev.filter((s) => s.id !== newSession.id)])
+        setTab('shortrow')
+        notify(`已锁定段版本 v${draft.revision} 并开始局部行跟织`)
+      } catch (e) {
+        notify(e instanceof ShortRowSessionError ? e.message : String(e), 'error')
+      }
+    },
+    [dirty, draft, notify, persistDraft],
+  )
+
+  const exitShortRow = useCallback(async () => {
+    if (srSession) {
+      // Flush the debounced autosave before leaving the runner so the editor
+      // list and IndexedDB both show the latest stop point.
+      await saveShortRowSession(srSession)
+      await writeMeta(ACTIVE_SR_SESSION_KEY, srSession.id)
+      setShortRowSessions((prev) => [srSession, ...prev.filter((s) => s.id !== srSession.id)])
+    }
+    setSrSession(null)
+  }, [srSession])
+
+  const resumeShortRow = useCallback((resumed: ShortRowKnitSession) => {
+    setSrSession(resumed)
+    void writeMeta(ACTIVE_SR_SESSION_KEY, resumed.id)
+    setTab('shortrow')
+  }, [])
+
   const importBundle = useCallback(
-    async (newPatterns: Pattern[], newSessions: KnitSession[]) => {
+    async (newPatterns: Pattern[], newSessions: KnitSession[], newSrSessions: ShortRowKnitSession[]) => {
       for (const p of newPatterns) await savePattern(p)
       for (const s of newSessions) await saveSession(s)
+      for (const s of newSrSessions) await saveShortRowSession(s)
       setPatterns((prev) => [...newPatterns, ...prev])
       setSessions((prev) => [...newSessions, ...prev])
+      setShortRowSessions((prev) => [...newSrSessions, ...prev])
       if (newPatterns[0]) {
         setCurrentId(newPatterns[0].id)
         setDraft(clonePattern(newPatterns[0]))
@@ -232,10 +310,17 @@ export default function App() {
 
   const exportCurrent = useCallback(
     (pattern: Pattern) => {
-      downloadPatternFile(buildPatternFile([pattern], sessions.filter((s) => s.patternId === pattern.id)), pattern.name)
-      notify('已导出花样文件')
+      downloadPatternFile(
+        buildPatternFile(
+          [pattern],
+          sessions.filter((s) => s.patternId === pattern.id),
+          shortRowSessions.filter((s) => s.patternId === pattern.id),
+        ),
+        pattern.name,
+      )
+      notify('已导出花样文件（含局部行段与跟织记录）')
     },
-    [notify, sessions],
+    [notify, sessions, shortRowSessions],
   )
 
   const knitView = useMemo(() => {
@@ -263,6 +348,7 @@ export default function App() {
     { id: 'edit', label: '编辑花样' },
     { id: 'preview', label: '图解预览' },
     { id: 'knit', label: '逐针跟织', hint: session ? '●' : undefined },
+    { id: 'shortrow', label: '局部行', hint: srSession ? '●' : undefined },
     { id: 'library', label: '本地库' },
   ]
 
@@ -294,8 +380,7 @@ export default function App() {
                   return
                 }
                 setTab(t.id)
-              }}
-            >
+              }}            >
               {t.label}
               {t.hint ? <span style={{ color: 'var(--accent)', marginLeft: 5 }}>{t.hint}</span> : null}
             </button>
@@ -449,19 +534,45 @@ export default function App() {
           )
         )}
 
+        {tab === 'shortrow' && draft ? (
+          srSession ? (
+            <ShortRowRunner
+              session={srSession}
+              draftSegment={draft.shortRows.find((s) => s.id === srSession.segmentId) ?? null}
+              onChange={setSrSession}
+              onError={(m) => notify(m, 'error')}
+              onNotice={(m) => notify(m, 'info')}
+              onExit={() => void exitShortRow()}
+            />
+          ) : (
+            <ShortRowEditor
+              pattern={draft}
+              onChange={updateDraft}
+              sessions={shortRowSessions}
+              onStartFollowing={(segment) => void beginShortRow(segment)}
+              onResume={resumeShortRow}
+              onError={(m) => notify(m, 'error')}
+            />
+          )
+        ) : null}
+
         {tab === 'library' ? (
           <Library
             patterns={patterns}
             sessions={sessions}
+            shortRowSessions={shortRowSessions}
             currentPatternId={currentId}
             onOpenPattern={openPattern}
             onDeletePattern={(id) => void removePattern(id)}
             onNewPattern={(kind) => void newPattern(kind)}
-            onImport={importBundle}
+            onImport={async (p, s, sr) => {
+              await importBundle(p, s, sr)
+            }}
             onExportOne={exportCurrent}
             onError={(m) => notify(m, 'error')}
             onNotice={(m) => notify(m, 'info')}
             onResumeSession={resumeSession}
+            onResumeShortRow={resumeShortRow}
           />
         ) : null}
       </main>

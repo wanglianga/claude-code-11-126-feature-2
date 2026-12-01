@@ -1,4 +1,5 @@
 import type { Pattern, PatternNode, PatternRow, StitchKind } from './types'
+import { buildSpecSegment, type ShortRowSegment } from './shortrow'
 import { genId, nowIso } from './util'
 
 export function stitch(kind: StitchKind): PatternNode {
@@ -33,6 +34,7 @@ export function buildSixStitchCheck(): Pattern {
         '第 2 行：P,K,YO,K,D,K —— 消耗 6、产出 6',
       ),
     ],
+    shortRows: [],
     createdAt: nowIso(),
     updatedAt: nowIso(),
   }
@@ -77,6 +79,7 @@ export function buildNestedLace(): Pattern {
         '第 2 行：P，外层 B×2（每段含内层回花×3），P —— 消耗 18、产出 18',
       ),
     ],
+    shortRows: [],
     createdAt: nowIso(),
     updatedAt: nowIso(),
   }
@@ -89,6 +92,26 @@ export function buildBlankPattern(): Pattern {
     revision: 1,
     castOn: 8,
     rows: [makeRow([stitch('K'), stitch('K')], '第 1 行')],
+    shortRows: [],
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  }
+}
+
+/**
+ * Short-row demo pattern: a plain balanced 8-stitch row plus the canonical
+ * N=8 German-short-row segment (forward 1–6 wrap 7, reverse 6–3 wrap 2,
+ * forward 3–6 lift 7 then knit 8; needle 2 stays wrapped at the end).
+ */
+export function buildShortRowPattern(): Pattern {
+  const segment: ShortRowSegment = buildSpecSegment('seg_demo_8')
+  return {
+    id: genId('pat'),
+    name: '后领局部往返（N=8）',
+    revision: 1,
+    castOn: 8,
+    rows: [makeRow(Array.from({ length: 8 }, () => stitch('K')), '第 1 行：8 针平针底行')],
+    shortRows: [segment],
     createdAt: nowIso(),
     updatedAt: nowIso(),
   }
@@ -98,6 +121,7 @@ export const EXAMPLE_BUILDERS = {
   six: buildSixStitchCheck,
   nested: buildNestedLace,
   blank: buildBlankPattern,
+  shortrow: buildShortRowPattern,
 } as const
 
 export type ExampleKey = keyof typeof EXAMPLE_BUILDERS

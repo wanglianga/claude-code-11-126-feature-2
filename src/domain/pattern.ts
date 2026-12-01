@@ -442,6 +442,7 @@ export function computeSingleRow(
     revision: 0,
     castOn: oldCount,
     rows: [row],
+    shortRows: [],
     createdAt: '',
     updatedAt: '',
   }
@@ -456,6 +457,7 @@ export function fingerprintPattern(pattern: Pattern): string {
     JSON.stringify({
       castOn: pattern.castOn,
       rows: pattern.rows.map((row) => row.nodes),
+      shortRows: pattern.shortRows ?? [],
     }),
   )
 }

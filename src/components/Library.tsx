@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { KnitSession, Pattern } from '../domain/types'
+import type { KnitSession, Pattern, ShortRowKnitSession } from '../domain/types'
 import {
   buildPatternFile,
   downloadPatternFile,
@@ -8,26 +8,30 @@ import {
   readFileText,
 } from '../domain/persistence'
 import { analyzePattern } from '../domain/pattern'
+import { buildPlan } from '../domain/shortrow'
 import { formatTime } from '../domain/util'
 import { faceLabel } from '../domain/stitches'
 
 interface LibraryProps {
   patterns: Pattern[]
   sessions: KnitSession[]
+  shortRowSessions: ShortRowKnitSession[]
   currentPatternId: string | null
   onOpenPattern: (id: string) => void
   onDeletePattern: (id: string) => void
-  onNewPattern: (kind: 'six' | 'nested' | 'blank') => void
-  onImport: (patterns: Pattern[], sessions: KnitSession[]) => Promise<void>
+  onNewPattern: (kind: 'six' | 'nested' | 'blank' | 'shortrow') => void
+  onImport: (patterns: Pattern[], sessions: KnitSession[], shortRowSessions: ShortRowKnitSession[]) => Promise<void>
   onExportOne: (pattern: Pattern) => void
   onError: (msg: string) => void
   onNotice: (msg: string) => void
   onResumeSession: (id: string) => void
+  onResumeShortRow: (session: ShortRowKnitSession) => void
 }
 
 export function Library({
   patterns,
   sessions,
+  shortRowSessions,
   currentPatternId,
   onOpenPattern,
   onDeletePattern,
@@ -37,6 +41,7 @@ export function Library({
   onError,
   onNotice,
   onResumeSession,
+  onResumeShortRow,
 }: LibraryProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [confirmDelete, setConfirmDelete] = useState<Pattern | null>(null)
@@ -51,9 +56,10 @@ export function Library({
         return
       }
       const imported = importPatternFile(parsed.value)
-      await onImport(imported.patterns, imported.sessions)
+      await onImport(imported.patterns, imported.sessions, imported.shortRowSessions)
       const msg =
-        `已导入 ${imported.patterns.length} 个花样、${imported.sessions.length} 条跟织记录` +
+        `已导入 ${imported.patterns.length} 个花样、${imported.sessions.length} 条跟织记录、` +
+        `${imported.shortRowSessions.length} 条局部行跟织` +
         (parsed.errors.length ? `（跳过 ${parsed.errors.length} 处无效内容）` : '')
       setImportReport(msg)
       onNotice(msg)
@@ -63,12 +69,12 @@ export function Library({
   }
 
   const exportAll = () => {
-    if (patterns.length === 0 && sessions.length === 0) {
+    if (patterns.length === 0 && sessions.length === 0 && shortRowSessions.length === 0) {
       onError('没有可导出的内容')
       return
     }
-    downloadPatternFile(buildPatternFile(patterns, sessions), 'lace-workspace')
-    onNotice('已导出全部花样与跟织记录，可离线重新导入')
+    downloadPatternFile(buildPatternFile(patterns, sessions, shortRowSessions), 'lace-workspace')
+    onNotice('已导出全部花样、跟织与局部行记录，可离线重新导入')
   }
 
   return (
@@ -78,6 +84,7 @@ export function Library({
           <h2>本地工程库</h2>
           <span className="badge badge-muted">{patterns.length} 个花样</span>
           <span className="badge badge-muted">{sessions.length} 条跟织</span>
+          <span className="badge badge-muted">{shortRowSessions.length} 条局部行</span>
           <div className="spacer" />
           <button className="btn btn-sm" onClick={() => fileRef.current?.click()}>
             导入 .lace.json
@@ -109,6 +116,9 @@ export function Library({
             <button className="btn btn-sm" onClick={() => onNewPattern('blank')}>
               空白花样
             </button>
+            <button className="btn btn-sm btn-primary" onClick={() => onNewPattern('shortrow')}>
+              后领局部往返（N=8）
+            </button>
           </div>
 
           {importReport ? (
@@ -128,6 +138,7 @@ export function Library({
               {patterns.map((p) => {
                 const analysis = analyzePattern(p)
                 const patternSessions = sessions.filter((s) => s.patternId === p.id)
+                const patternSrSessions = shortRowSessions.filter((s) => s.patternId === p.id)
                 return (
                   <div
                     key={p.id}
@@ -141,6 +152,11 @@ export function Library({
                         <span className={`badge ${analysis.valid ? 'badge-ok' : 'badge-error'}`}>
                           {analysis.valid ? '可跟织' : `${analysis.issues.filter((i) => i.severity === 'error').length} 错误`}
                         </span>
+                        {p.shortRows.length > 0 ? (
+                          <span className="badge badge-rs" data-testid="sr-card-badge">
+                            局部行 {p.shortRows.length}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="muted" style={{ fontSize: 12 }}>
                         起针 {p.castOn} · {p.rows.length} 行 · 展开 {analysis.totalExpanded} 操作 ·
@@ -159,6 +175,25 @@ export function Library({
                               {s.status === 'finished' ? '完成' : s.status === 'archived' ? '归档' : '进行中'}
                             </button>
                           ))}
+                        </div>
+                      ) : null}
+                      {patternSrSessions.length > 0 ? (
+                        <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                          {patternSrSessions.slice(0, 3).map((s) => {
+                            const total = buildPlan(s.frozenSegment).steps.length
+                            return (
+                              <button
+                                key={s.id}
+                                className="btn btn-sm"
+                                data-testid={`resume-sr-${s.id}`}
+                                onClick={() => onResumeShortRow(s)}
+                                title="恢复这条局部行跟织"
+                              >
+                                恢复局部行 · {s.stepIndex}/{total} 步 ·{' '}
+                                {s.status === 'finished' ? '完成' : s.status === 'archived' ? '归档' : '进行中'}
+                              </button>
+                            )
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -180,8 +215,8 @@ export function Library({
           )}
 
           <div className="helper-text">
-            数据保存在浏览器 IndexedDB（本地）。导出的 <code>.lace.json</code> 含花样与冻结跟织记录，
-            可离线重新导入恢复当前行、旧针消耗、新针产出和重复位置。
+            数据保存在浏览器 IndexedDB（本地）。导出的 <code>.lace.json</code> 含花样、冻结跟织与局部行段/跟织记录，
+            可离线重新导入恢复当前行、旧针消耗、新针产出、重复位置以及局部行折返点与活动针床。
           </div>
         </div>
       </div>

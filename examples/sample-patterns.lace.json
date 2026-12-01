@@ -197,7 +197,141 @@
       ],
       "createdAt": "2026-12-01T04:37:36.215Z",
       "updatedAt": "2026-12-01T04:37:36.215Z"
+    },
+    {
+      "id": "pat_example_shortrow",
+      "name": "后领局部往返（N=8）",
+      "revision": 1,
+      "castOn": 8,
+      "rows": [
+        {
+          "id": "row_sr_base",
+          "nodes": [
+            {
+              "type": "stitch",
+              "id": "st_sr_1",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_2",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_3",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_4",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_5",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_6",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_7",
+              "kind": "K"
+            },
+            {
+              "type": "stitch",
+              "id": "st_sr_8",
+              "kind": "K"
+            }
+          ],
+          "note": "第 1 行：8 针平针底行"
+        }
+      ],
+      "shortRows": [
+        {
+          "id": "seg_example_8",
+          "name": "N=8 后领局部往返（规范示例）",
+          "needleCount": 8,
+          "startDirection": 1,
+          "endBoundary": 8,
+          "startStitch": "K",
+          "note": "正向织 1–6 包 7 转向；反向织 6–3 包 2 转向；正向织 3–6、拾 7 再织 8。结束时仅 #2 仍包着。",
+          "pivots": [
+            {
+              "id": "pivot_ex_7",
+              "type": "wrap",
+              "wrapNeedle": 7,
+              "nextStitch": "P"
+            },
+            {
+              "id": "pivot_ex_2",
+              "type": "wrap",
+              "wrapNeedle": 2,
+              "nextStitch": "K"
+            }
+          ]
+        }
+      ],
+      "createdAt": "2026-12-01T04:37:36.215Z",
+      "updatedAt": "2026-12-01T04:37:36.215Z"
     }
   ],
-  "sessions": []
+  "sessions": [],
+  "shortRowSessions": [
+    {
+      "id": "sres_example_mid",
+      "segmentId": "seg_example_8",
+      "patternId": "pat_example_shortrow",
+      "frozenSegment": {
+        "id": "seg_example_8",
+        "name": "N=8 后领局部往返（规范示例）",
+        "needleCount": 8,
+        "startDirection": 1,
+        "endBoundary": 8,
+        "startStitch": "K",
+        "note": "正向织 1–6 包 7 转向；反向织 6–3 包 2 转向；正向织 3–6、拾 7 再织 8。结束时仅 #2 仍包着。",
+        "pivots": [
+          {
+            "id": "pivot_ex_7",
+            "type": "wrap",
+            "wrapNeedle": 7,
+            "nextStitch": "P"
+          },
+          {
+            "id": "pivot_ex_2",
+            "type": "wrap",
+            "wrapNeedle": 2,
+            "nextStitch": "K"
+          }
+        ]
+      },
+      "frozenRevision": 1,
+      "stepIndex": 12,
+      "status": "active",
+      "events": [
+        {
+          "id": "srevt_ex_1",
+          "at": "2026-12-01T04:37:36.215Z",
+          "type": "start",
+          "stepIndex": 0,
+          "needle": 1,
+          "message": "开始局部行跟织（样例停点）"
+        },
+        {
+          "id": "srevt_ex_2",
+          "at": "2026-12-01T04:37:36.215Z",
+          "type": "turn",
+          "stepIndex": 12,
+          "needle": 2,
+          "message": "针 #2 包针不织，反转方向；下一针是刚织过的针"
+        }
+      ],
+      "startedAt": "2026-12-01T04:37:36.215Z",
+      "updatedAt": "2026-12-01T04:37:36.215Z"
+    }
+  ]
 }

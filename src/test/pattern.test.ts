@@ -11,6 +11,7 @@ function patternOf(castOn: number, rows: PatternNode[][]): Pattern {
     revision: 1,
     castOn,
     rows: rows.map((nodes, i) => makeRow(nodes, `row ${i + 1}`)),
+    shortRows: [],
     createdAt: '',
     updatedAt: '',
   }
